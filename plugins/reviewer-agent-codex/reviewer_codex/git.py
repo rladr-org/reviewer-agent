@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 
 from .process_tree import terminate_process_tree
 from .command_intent import commit_intent
@@ -248,15 +249,23 @@ def run_commit(path, message, options, cancel_event=None):
     candidate or publication step. After interruption, inspect HEAD before reporting
     failure: Git may have published before a post-commit hook stalled.
     """
+    from .backend import stable_temp_root
+
     if cancel_event is not None and cancel_event.is_set():
         return "cancelled", None, "", "commit cancelled before Git started"
     parent = git_head(path)
     reason = ""
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+    with ExitStack() as capture_files:
         try:
+            # The parent turn's temp directory can disappear after Python caches it.
+            temp_root = stable_temp_root()
+            environment = dict(os.environ, TMPDIR=temp_root, TMP=temp_root, TEMP=temp_root)
+            stdout = capture_files.enter_context(tempfile.TemporaryFile(dir=temp_root))
+            stderr = capture_files.enter_context(tempfile.TemporaryFile(dir=temp_root))
             process = subprocess.Popen(
                 ["git", "-C", str(path), "commit", *options, "-m", message],
                 cwd=str(path), stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                env=environment,
             )
         except OSError as error:
             return "error", None, "", "Git could not start: {}".format(error)
