@@ -11,8 +11,11 @@ ever assuming nothing was committed.
 """
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+import pytest
 
 _BASE = Path(__file__).resolve().parent.parent
 ROOT = _BASE / "scripts" if (_BASE / "scripts").is_dir() else _BASE
@@ -178,6 +181,70 @@ def test_run_commit_terminates_a_timed_out_hook_process_tree(tmp_path):
     assert _git(repo, "rev-parse", "HEAD") == parent  # HEAD did not move
     time.sleep(4)  # past the hook's 3s sleep
     assert not done.exists()  # the hook tree was killed before its late side effect could land
+
+
+_TEMP_VARIABLES = ("TMPDIR", "TMP", "TEMP")
+
+
+@pytest.mark.parametrize("cache_inherited_temp", (False, True), ids=("uncached", "cached"))
+def test_run_commit_signs_after_the_inherited_temp_directory_is_removed(
+    tmp_path, monkeypatch, cache_inherited_temp
+):
+    # With commit signing on, Git or its signing helper writes a buffer under TMPDIR. The hook's
+    # environment can still name a temp directory that has since been removed, and Python may
+    # have cached that directory too. An approved commit must still be created, and signed.
+    repo = _repo(tmp_path)
+    signer = tmp_path / "signer"
+    signer.write_text(
+        "#!/bin/sh\n"
+        '[ "$TMP" = "$TMPDIR" ] && [ "$TEMP" = "$TMPDIR" ] || exit 1\n'
+        'buffer=$(mktemp "$TMPDIR/sign.XXXXXX") || exit 1\n'
+        "trap 'rm -f \"$buffer\"' EXIT\n"
+        'cat >"$buffer" || exit 1\n'
+        "echo '[GNUPG:] SIG_CREATED ' >&2\n"
+        "printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'test' '-----END PGP SIGNATURE-----'\n"
+    )
+    signer.chmod(0o755)
+    _git(repo, "config", "gpg.format", "openpgp")
+    _git(repo, "config", "gpg.program", str(signer))
+    _git(repo, "config", "commit.gpgsign", "true")
+    (repo / "f.py").write_text("x = 1\n")
+    _git(repo, "add", "f.py")
+
+    inherited_temp = tmp_path / "inherited-temp"
+    inherited_temp.mkdir()
+    for name in _TEMP_VARIABLES:
+        monkeypatch.setenv(name, str(inherited_temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    if cache_inherited_temp:
+        assert tempfile.gettempdir() == str(inherited_temp)
+    inherited_temp.rmdir()
+
+    status, sha, note = rg.run_commit(str(repo), "feature", [])
+
+    assert (status, note) == ("committed", ""), (status, sha, note)
+    assert sha == _git(repo, "rev-parse", "HEAD")
+    assert "-----BEGIN PGP SIGNATURE-----" in _git(repo, "cat-file", "commit", "HEAD")
+
+
+def test_run_commit_keeps_an_inherited_temp_directory_that_exists(tmp_path, monkeypatch):
+    # The repository's own hooks run in the environment they are configured for: a temp directory
+    # that exists is passed through unchanged.
+    repo = _repo(tmp_path)
+    configured_temp = tmp_path / "configured-temp"
+    configured_temp.mkdir()
+    for name in _TEMP_VARIABLES:
+        monkeypatch.setenv(name, str(configured_temp))
+    seen = tmp_path / "seen"
+    _hook(repo, "pre-commit",
+          "#!/bin/sh\nprintf '%s %s %s' \"$TMPDIR\" \"$TMP\" \"$TEMP\" > '{}'\n".format(seen))
+    (repo / "f.py").write_text("x = 1\n")
+    _git(repo, "add", "f.py")
+
+    status, _sha, note = rg.run_commit(str(repo), "feature", [])
+
+    assert (status, note) == ("committed", "")
+    assert seen.read_text() == " ".join([str(configured_temp)] * 3)
 
 
 def test_commit_confirmation_command_is_a_harmless_echo_naming_the_id():

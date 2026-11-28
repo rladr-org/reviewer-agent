@@ -7,6 +7,7 @@ docs/plans/codex_jsonl_streaming.md, Task 4.
 """
 import json
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -339,3 +340,21 @@ def test_streaming_audit_uses_a_fresh_o_file_per_attempt(tmp_path, monkeypatch):
     argvs = [json.loads(line) for line in argv_file.read_text().splitlines() if line.strip()]
     assert len(argvs) == 2, argvs
     assert _o_of(argvs[0]) != _o_of(argvs[1]), "the retry reused the first attempt's -o file"
+
+
+def test_streaming_audit_survives_a_removed_cached_temp_directory(tmp_path, monkeypatch):
+    # Python caches its temp directory on first use, and the commit hook's scratch lookup primes
+    # that cache before the audit. A directory removed later in the same hook run must not stop
+    # the verdict file from being created.
+    inherited_temp = tmp_path / "inherited-temp"
+    inherited_temp.mkdir()
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        monkeypatch.setenv(name, str(inherited_temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    assert tempfile.gettempdir() == str(inherited_temp)
+    inherited_temp.rmdir()
+    monkeypatch.setenv("FAKE_CODEX_VERDICT", "APPROVED")
+
+    code, verdict, _err = _audit(tmp_path, timeout=30, first_output_timeout=5, idle_timeout=10)
+
+    assert (code, verdict) == (0, "APPROVED")
