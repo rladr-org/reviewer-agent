@@ -6,6 +6,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -350,6 +351,40 @@ def test_reviewer_launch_environment_remains_stable(ready, monkeypatch):
     assert result["status"] == "committed", result
     assert seen[0]["TMPDIR"] == backend.stable_temp_root()
     assert seen[0]["REVIEWER_CODEX_CHILD"] == "1"
+
+
+@pytest.mark.parametrize("cache_parent_temp", (False, True), ids=("uncached", "cached"))
+def test_signed_commit_survives_a_removed_parent_temp_directory(
+    ready, monkeypatch, tmp_path, cache_parent_temp
+):
+    signer = tmp_path / "signer"
+    signer.write_text(
+        "#!/bin/sh\n"
+        '[ "$TMP" = "$TMPDIR" ] && [ "$TEMP" = "$TMPDIR" ] || exit 1\n'
+        'buffer=$(mktemp "$TMPDIR/sign.XXXXXX") || exit 1\n'
+        "trap 'rm -f \"$buffer\"' EXIT\n"
+        'cat >"$buffer" || exit 1\n'
+        "echo '[GNUPG:] SIG_CREATED ' >&2\n"
+        "printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'test' '-----END PGP SIGNATURE-----'\n"
+    )
+    signer.chmod(0o755)
+    git(ready, "config", "gpg.format", "openpgp")
+    git(ready, "config", "gpg.program", str(signer))
+    git(ready, "config", "commit.gpgsign", "true")
+
+    parent_temp = tmp_path / "parent-turn"
+    parent_temp.mkdir()
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        monkeypatch.setenv(name, str(parent_temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    if cache_parent_temp:
+        assert tempfile.gettempdir() == str(parent_temp)
+    parent_temp.rmdir()
+
+    result = commit(ready)
+
+    assert result["status"] == "committed", result
+    assert "-----BEGIN PGP SIGNATURE-----" in git(ready, "cat-file", "commit", "HEAD")
 
 
 def test_split_index_retains_exact_tree(ready):
