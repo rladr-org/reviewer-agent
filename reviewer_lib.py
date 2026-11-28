@@ -47,6 +47,7 @@ from reviewer_base import (  # noqa: F401
     short,
     tail,
     terminate_process_tree,
+    usable_temp_dir,
 )
 from reviewer_git import (  # noqa: F401
     _COMMIT_RE,

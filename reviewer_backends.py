@@ -39,6 +39,7 @@ from pathlib import Path
 from reviewer_base import (
     log,
     terminate_process_tree,
+    usable_temp_dir,
 )
 from reviewer_prompts import (
     compose_brief,
@@ -958,7 +959,10 @@ def run_codex_streaming_audit(
         # out", NO "idle") are never retried -- their remedy is a bigger budget, not a fresh run.
         while True:
             attempts += 1
-            fd, tmp = tempfile.mkstemp(prefix="codex_verdict_", suffix=".json")
+            # The cached temp directory can be removed while this hook runs (the scratch lookup
+            # primes the cache before the audit, and a retry comes minutes later).
+            fd, tmp = tempfile.mkstemp(
+                prefix="codex_verdict_", suffix=".json", dir=usable_temp_dir())
             os.close(fd)
             tmp_paths.append(tmp)
             remaining = max(0.0, deadline - time.monotonic())

@@ -26,7 +26,7 @@ import shlex
 import subprocess
 from collections import namedtuple
 
-from reviewer_base import terminate_process_tree
+from reviewer_base import terminate_process_tree, usable_temp_dir
 
 # Recognize a real `git ... commit` invocation. Biased toward precision: a false
 # positive would hijack a non-commit, while a false negative merely lets a commit
@@ -1787,6 +1787,31 @@ def commit_confirmation_command(published):
     )
 
 
+_TEMP_VARIABLES = ("TMPDIR", "TMP", "TEMP")
+
+
+def _commit_environment():
+    """The environment for the reviewed `git commit`, or None to inherit the hook's own.
+
+    With commit signing on, Git or its signing helper writes a buffer under the temp directory.
+    The hook's environment can name one that has since been removed, and the approved commit
+    then fails with "could not create temporary file". Each temp variable naming a missing
+    directory is pointed at one that exists. A directory that exists is left alone, so the
+    repository's own hooks run in the environment they are configured for."""
+    missing = [name for name in _TEMP_VARIABLES
+               if os.environ.get(name) and not os.path.isdir(os.environ[name])]
+    if not missing:
+        return None
+    try:
+        usable = usable_temp_dir()
+    except OSError:
+        return None  # no usable directory to offer: run Git as it would have run anyway
+    environment = dict(os.environ)
+    for name in missing:
+        environment[name] = usable
+    return environment
+
+
 def run_commit(path, message, options, timeout=300):
     """Run a normal `git commit` -- the repository's own hooks run, exactly as configured.
 
@@ -1813,6 +1838,7 @@ def run_commit(path, message, options, timeout=300):
         proc = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", start_new_session=True,
+            env=_commit_environment(),
         )
     except OSError as error:
         return "failed", None, str(error)  # git never launched -> nothing was published

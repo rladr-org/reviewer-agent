@@ -24,6 +24,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -50,6 +51,21 @@ def reviewer_state_home():
 def reviewer_home():
     # Back-compat alias: every historical reviewer_home() call site wanted the STATE dir.
     return reviewer_state_home()
+
+
+def usable_temp_dir():
+    """Python's temporary directory, guaranteed to exist when this returns.
+
+    `tempfile` resolves its directory once and caches it. A hook can outlive that directory --
+    the environment it inherited may name one that has since been removed -- and the cache then
+    makes every later `tempfile` call fail with FileNotFoundError. When the cached directory is
+    gone the cache is cleared and resolved again, which skips candidates that do not exist.
+    Raises FileNotFoundError, as `tempfile.gettempdir()` does, when no candidate is usable."""
+    candidate = tempfile.gettempdir()
+    if os.path.isdir(candidate):
+        return candidate
+    tempfile.tempdir = None
+    return tempfile.gettempdir()
 
 
 # --------------------------------------------------------------------------
