@@ -358,13 +358,15 @@ def test_signed_commit_survives_a_removed_parent_temp_directory(
     ready, monkeypatch, tmp_path, cache_parent_temp
 ):
     signer = tmp_path / "signer"
+    # Git 2.25 accepts the signature only when a line precedes SIG_CREATED in the status output,
+    # as gpg's own output has, so the stub writes BEGIN_SIGNING first.
     signer.write_text(
         "#!/bin/sh\n"
         '[ "$TMP" = "$TMPDIR" ] && [ "$TEMP" = "$TMPDIR" ] || exit 1\n'
         'buffer=$(mktemp "$TMPDIR/sign.XXXXXX") || exit 1\n'
         "trap 'rm -f \"$buffer\"' EXIT\n"
         'cat >"$buffer" || exit 1\n'
-        "echo '[GNUPG:] SIG_CREATED ' >&2\n"
+        "printf '%s\\n' '[GNUPG:] BEGIN_SIGNING' '[GNUPG:] SIG_CREATED ' >&2\n"
         "printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'test' '-----END PGP SIGNATURE-----'\n"
     )
     signer.chmod(0o755)
