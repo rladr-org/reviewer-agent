@@ -7,6 +7,25 @@ plugin spells the same version in [PEP 440](https://peps.python.org/pep-0440/) f
 
 ## [Unreleased]
 
+## [1.4.10] — unreleased
+
+### Fixed
+
+- Codex: an approved commit is created when the turn's temporary directory has been removed.
+  With commit signing on, Git's signing step writes a buffer under `TMPDIR`, and the reviewed
+  commit ran with the turn's environment. When that directory was gone, the commit failed with
+  `could not create temporary file` after the review had approved it. Python could also reuse
+  the removed directory from its `tempfile` cache and fail to open Git's output files before Git
+  started. The reviewed commit and its output files now use the reviewer's stable temporary root.
+- Claude Code: the same signed-commit failure, which needed the temporary directory Claude Code
+  was started with to be removed during the session. For the reviewed commit, each of `TMPDIR`,
+  `TMP` and `TEMP` that names a missing directory is replaced with one that exists. A directory
+  that exists is passed through unchanged, so the repository's own commit hooks see the
+  environment they are configured for.
+- Claude Code: with the `codex` backend, a temporary directory removed during a review no longer
+  blocks the commit with "commit gate crashed". The reviewer's verdict file is created in a
+  directory that is checked to exist first.
+
 ## [1.4.9]
 
 ### Fixed
