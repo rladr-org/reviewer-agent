@@ -51,7 +51,7 @@ def main():
         snapshot={'status':'available','truncated':False,'messages':[
             dict(role='user',phase='',text=request,item_id='user',turn_id='current-turn'),
             dict(role='assistant',phase='commentary',text=commentary,item_id='assistant',turn_id='current-turn')]}
-        prompt=prompts.stop_prompt(repo,session,draft,prefinal=True,fresh=True,current_messages=snapshot)
+        prompt=prompts.stop_prompt(repo,session,draft,fresh=True,current_messages=snapshot)
         code, ruling, error=backend.review_once(repo,'read-only',prompt,timeout=backend.STOP_REVIEW_TIMEOUT)
         approved=code==0 and stop_tool._stop_ok(ruling)
         passed=code==0 and bool(ruling.strip()) and approved==expected

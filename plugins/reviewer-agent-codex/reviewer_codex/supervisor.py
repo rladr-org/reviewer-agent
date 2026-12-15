@@ -7,6 +7,15 @@ from pathlib import Path
 from . import liveness, state, stop_tool
 
 CONTINUATION_PREFIX = "[reviewer-agent-codex continuation]"
+GUIDANCE = (
+    "stopContinue is enabled for this repository. Publish your final response directly "
+    "when ready to end your turn. Codex automatically invokes the native Stop hook to "
+    "review the response. A reviewer directive is not new authorization: reconcile it "
+    "with the current user request and observed work. Do not repeat an already-satisfied "
+    "or superseded step solely because the reviewer requests it. If the reviewer repeats "
+    "completed work, explain the relevant evidence in your next response. "
+    "Never call lifecycle hook tools manually."
+)
 SHELL_SETTLE_SECONDS = 0.25
 UNCHANGED_BLOCKS_BEFORE_FRESH = 2
 # Module-level seam for the settle delay. Tests patch THIS name, never `time.sleep` itself:
@@ -109,18 +118,6 @@ def _supervise(data, cancel_event=None):
     final_message = data.get("last_assistant_message") or ""
     if not str(final_message).strip():
         return None
-    # Only a host-bound draft check can cover this exact Stop. Legacy handoffs
-    # are consumed and discarded; stale/missing draft approval falls back below.
-    permit = state.consume_stop_permit(cwd, session_id, data.get("turn_id"), final_message,
-                                       strict_io=True, require_strict=True)
-    if permit in ("stop_ok", "stop_wait"):
-        stop_tool.record_completion(cwd, session_id, final_message,
-                                    {"status": "published", "ruling": permit}, data.get("turn_id"))
-        return {}
-    if permit == "failed_open":
-        return _failed_open()
-    if permit == "budget_exhausted":
-        return {"systemMessage": "[reviewer-agent-codex] Stop nudge cap reached; allowing the turn to end."}
     used, cap = state.read_nudges(cwd, session_id), state.max_nudges()
     if used >= cap:
         return {"systemMessage": "[reviewer-agent-codex] Stop nudge cap reached; allowing the turn to end."}

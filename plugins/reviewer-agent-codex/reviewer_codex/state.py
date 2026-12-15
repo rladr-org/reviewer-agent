@@ -577,7 +577,6 @@ def create_stop_ticket(
     turn_id=None,
     shell_markers=None,
     background_markers=None,
-    strict_completion=False,
     operator_generation=None,
 ):
     root = project_root(path)
@@ -606,7 +605,6 @@ def create_stop_ticket(
                 "turn_id": str(turn_id or ""),
                 "operator_generation": (stop_generation(root, session_id)
                                         if operator_generation is None else operator_generation),
-                "strict_completion": bool(strict_completion),
                 "work_generation": stop_generation(root, session_id, work=True),
                 "background_markers": normalized,
                 "shell_markers": legacy_shells,
@@ -686,25 +684,6 @@ def claim_stop_ticket(token, path, max_age=3600):
     return _claim_ticket(_stop_ticket_file(token), path, max_age)
 
 
-def completion_ticket_event(token, path, max_age=3600):
-    """Read trusted scope for Interrupt routing; the reviewer must still claim the ticket."""
-    target = _stop_ticket_file(token)
-    if target is None:
-        return None
-    try:
-        value = json.loads(target.read_text(encoding="utf-8"))
-        if (not isinstance(value, dict) or value.get("strict_completion") is not True
-                or value.get("root") != project_root(path)
-                or not all(isinstance(value.get(k), str) and value[k].strip()
-                           for k in ("session_id", "turn_id"))
-                or not 0 <= time.time() - float(value.get("created")) <= max_age):
-            return None
-        return dict(cwd=str(path), session_id=value["session_id"], turn_id=value["turn_id"],
-                    hook_event_name="Stop")
-    except (OSError, ValueError, TypeError):
-        return None
-
-
 def _safe(value):
     text = str(value or "").strip()
     return hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None
@@ -772,12 +751,11 @@ def invalidate_stop_permits(path, session_id, work=False):
 
 
 def grant_stop_permit(path, session_id, turn_id=None, final_message="", outcome="stop_ok",
-                      operator_generation=None, work_generation=None, strict_completion=False):
+                      operator_generation=None, work_generation=None):
     target = _stop_permit_file(path, session_id)
     if target is not None:
         _atomic_write(target, json.dumps({
             "scope": "completion",
-            "strict_completion": bool(strict_completion),
             "turn_id": str(turn_id or ""),
             "message_hash": hashlib.sha256(str(final_message or "").strip().encode()).hexdigest(),
             "operator_generation": (stop_generation(path, session_id)
@@ -790,12 +768,11 @@ def grant_stop_permit(path, session_id, turn_id=None, final_message="", outcome=
 
 
 def consume_stop_permit(path, session_id, turn_id=None, final_message="", max_age=300,
-                        *, strict_io=False, require_strict=False):
-    """Consume one completion handoff while operator input and observed work are unchanged.
+                        *, strict_io=False):
+    """Consume one Stop ruling while operator input and observed work are unchanged.
 
     Host continuation turn IDs and final acknowledgments can change after review. The stored
-    turn and message hash are provenance for legacy handoffs. Pre-final permits additionally
-    require exact turn and draft equality. Legacy permits without a scope are invalid.
+    turn and message hash are provenance. Draft permits from older versions are invalid.
     Native hooks use strict_io to distinguish an operational failure (raise OSError) from a
     missing, stale, or invalid permit (None), so only the latter requests more work.
     """
@@ -826,14 +803,8 @@ def consume_stop_permit(path, session_id, turn_id=None, final_message="", max_ag
             value = json.loads(claimed.read_text(encoding="utf-8"))
             if not isinstance(value, dict):
                 return None
-            if value.get("scope") != "completion":
+            if value.get("scope") != "completion" or value.get("strict_completion"):
                 return None
-            if require_strict and value.get("strict_completion") is not True:
-                return None
-            if value.get("strict_completion"):
-                message_hash = hashlib.sha256(str(final_message or "").strip().encode()).hexdigest()
-                if value.get("turn_id") != str(turn_id or "") or value.get("message_hash") != message_hash:
-                    return None
             if not 0 <= time.time() - float(value.get("created", 0)) <= max_age:
                 return None
             if value.get("operator_generation") != stop_generation(path, session_id, strict_io=strict_io):
@@ -841,9 +812,7 @@ def consume_stop_permit(path, session_id, turn_id=None, final_message="", max_ag
             if value.get("work_generation") != stop_generation(path, session_id, work=True, strict_io=strict_io):
                 return None
             outcome = value.get("outcome")
-            if outcome == "budget_exhausted" and value.get("strict_completion") is not True:
-                return None
-            return outcome if outcome in ("stop_ok", "stop_wait", "failed_open", "budget_exhausted") else None
+            return outcome if outcome in ("stop_ok", "stop_wait", "failed_open") else None
         except OSError:
             if strict_io:
                 raise

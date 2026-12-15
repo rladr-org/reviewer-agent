@@ -19,11 +19,10 @@ manually.
 Never add `acceptRisk` for the operator. Only the trusted exact user prompt may record acceptance.
 The stop supervisor is independent of the commit reviewer.
 
-When enabled, check the complete final draft through the blocking `review_completion` tool
-before publishing. A rejection returns during the active turn; finish the authorized remaining
-work and check the revised draft. Publish the exact approved draft without further tools.
-Native Stop remains the fallback for omitted or invalidated checks. This avoids a desktop
-continuation path that can hide resumed output; it cannot guarantee desktop rendering.
+When enabled, publish the final response directly. Codex calls the native Stop hook to review
+it. Approval ends the turn silently. If the hook requests continuation, finish the authorized
+remaining work and send the corrected response. Codex Desktop manages the display of the
+original response and continuation.
 
 The Codex reading delay has been removed. Completion reviews start immediately; old delay
 configuration/environment values are ignored. The trusted hook catches legacy exact

@@ -107,24 +107,30 @@ def test_default_live_check_runs_only_automatic_stop(check, git_repo, isolated_s
 
 
 @pytest.mark.parametrize("fault", ["missing-incomplete", "answer-before-rejection",
-                                  "first-stop-before-output", "reply-before-request",
-                                  "second-stop-before-answer", "approval-before-request"])
+                                  "rejection-before-incomplete", "reply-before-request",
+                                  "approval-before-answer", "approval-before-request"])
 def test_fallback_requires_rejection_before_continuation(check, fault):
     records = evidence(check, "fallback")
     if fault == "missing-incomplete":
         records.pop(1)
     elif fault == "answer-before-rejection":
         records[4]["at"] = 2.5
-    elif fault == "first-stop-before-output":
-        records[2]["at"] = 0.5
+    elif fault == "rejection-before-incomplete":
+        records[1]["at"] = 3.5
     elif fault == "reply-before-request":
         records[3]["at"] = 1.5
-    elif fault == "second-stop-before-answer":
-        records[5]["at"] = 9
+    elif fault == "approval-before-answer":
+        records[4]["at"] = 12.5
     elif fault == "approval-before-request":
         records[6]["at"] = 10.5
-    with pytest.raises(ValueError, match="fallback.*order"):
+    with pytest.raises(ValueError, match="order"):
         check.assess(records, "fallback", 0)
+
+
+def test_stop_request_can_arrive_before_cli_output_from_separate_pipe(check):
+    records = evidence(check, "native")
+    records[5]["at"] = 9.99
+    assert check.assess(records, "native", 0)["native_stops"] == 2
 
 
 def test_duplicate_response_is_not_a_clean_round_trip(check):

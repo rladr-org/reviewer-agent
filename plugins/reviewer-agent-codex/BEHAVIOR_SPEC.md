@@ -111,7 +111,7 @@ This project is a Codex-native implementation, not a compatibility shim for Clau
 - Disabled by default and enabled independently per repository.
 - Uses the documented Codex `last_assistant_message`; it never parses rollout JSONL.
 - Uses a dedicated minimal prompt and never receives `reviewerAgent.md`.
-- Judges operator prompts, the captured current `update_plan` task list, the proposed final
+- Judges operator prompts, the captured current `update_plan` task list, the final
   message, and only plan/task documents explicitly named in that context.
 - Does not inspect source code, diffs, Git state, tests, or unrelated repository files.
 - The bundled Stop hook calls the hook-specific MCP entry point synchronously when Codex
@@ -121,19 +121,15 @@ This project is a Codex-native implementation, not a compatibility shim for Clau
   approval returns an empty hook decision without a routine success warning. Only an incomplete
   ruling creates a continuation prompt, containing the actionable directive and the existing
   internal continuation marker. The plugin does not control desktop history expansion.
-- The preferred route is a blocking `review_completion` call with the complete draft before
-  publication. PreToolUse binds a one-use ticket to the actual host session, turn, draft and
-  generations, replacing supplied tokens and identities. Rejection returns tool output during
-  the active turn. Exact matching approval lets the subsequent Stop end without another review.
-  The token-based `stop_continue` tool and legacy command-hook routing script remain removed.
-  Completed question answers receive the same completion
-  review as completed work; there is no question classifier or active-assignment gate.
+- The agent sends its response directly before Codex invokes Stop. The server advertises only
+  the commit tool and lifecycle tools. A stale draft call from an older thread returns publication
+  guidance without starting a review or granting approval. Completed question answers receive
+  the same completion review as completed work.
 - A stop permit covers one completion handoff, bound to operator-input and observed-work
   generations. It expires after five minutes and is consumed once. New genuine operator prompts,
   tool calls, and subagent starts invalidate it, including approvals still running when new input
   or work arrives. The internal review snapshots work before invoking the reviewer. Its permit
-  validates the result within the same Stop invocation or covers exactly one host-bound draft
-  publication. Old non-strict handoff permits cannot skip a new Stop review. Older formats are rejected.
+  validates the result within the same Stop invocation. Older handoffs cannot skip a Stop review.
 - The native Stop hook consumes its permit in the same invocation, including the generation
   checks. It cannot leave an approval behind for a subsequent stop or approve new work/input
   that arrived while the review was running. MCP hook responses use the hook JSON contract,
@@ -248,14 +244,12 @@ have been escalated to the operator.
 
 ## Automatic completion review and one shared prompt
 
-The blocking `review_completion` tool lets the agent check its complete final draft before
-publication. This deliberately supersedes the earlier Stop-only design as a workaround for
-desktop continuation visibility. Native Stop remains the fallback for skipped checks and invalid
-approvals. Request receipt and ordinary work do not invoke a reviewer. A question answer receives
-the same review as completed work; no question classifier is introduced.
+Codex invokes completion review in the native Stop event after it emits the final response.
+The hook approves silently or returns a directive to continue the unfinished work. Request
+receipt and ordinary work do not invoke a reviewer.
 
 Both applications load `prompts/stop_supervisor.txt` from the Codex plugin distribution.
-Application-specific context supplies evidence. Draft invocations also identify the current review
-and pending publication, preventing a circular demand to review or publish the draft again.
-The canonical policy and static draft context participate in Codex's stop-reviewer fingerprint.
-Both routes share cancellation, the retry budget and fresh reassessment after unchanged rejections.
+Application-specific context supplies evidence. Codex identifies the current invocation as the
+review of an emitted response. The canonical policy and that context participate in the
+stop-reviewer fingerprint. After repeated rejections with unchanged work, Codex uses a fresh
+reviewer session to reassess the stop.

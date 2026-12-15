@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from reviewer_codex import prompts, state
-from test_completion_drafts import SESSION, event
+from test_completion_continuity import SESSION, event
 from test_hook_scripts import _run
 
 
@@ -61,7 +61,7 @@ def test_prompt_hook_tells_agent_to_reconcile_directives_before_acting(git_repo,
     assert 'A reviewer directive is not new authorization' in guidance
     assert 'already-satisfied' in guidance
     assert 'current user request' in guidance
-    assert 'On stop_ok or stop_wait, publish exactly that draft without further tools' in guidance
+    assert 'Publish your final response directly' in guidance
 
 
 def test_comparison_replay_requires_explicit_opt_in():

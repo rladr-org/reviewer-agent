@@ -29,7 +29,7 @@ def test_native_hook_identifies_the_active_review_and_preserves_task_evidence(
     assert len(seen) == 1
     assert request in seen[0] and "I have not calculated it yet." in seen[0]
     assert seen[0].startswith(prompts.STOP_BRIEF)
-    assert "NATIVE STOP REVIEW CONTEXT" not in seen[0]
+    assert "Codex emitted Stop after the agent sent the final response below" in seen[0]
     assert "does not complete the substantive task" in seen[0]
     assert "explicit request to stop, pause, or cancel" in seen[0]
     assert "HOST-SUPPLIED CONTEXT FOR THIS INVOCATION" not in seen[0]
@@ -47,12 +47,11 @@ def test_native_context_update_retires_existing_stop_reviewer(
     assert prompts.session_revision("reviewer") == commit_revision
 
 
-def test_invocation_routes_cannot_change_supervisor_instructions(git_repo, isolated_state):
+def test_fresh_reassessment_uses_the_same_stop_policy(git_repo, isolated_state):
     common = prompts.stop_prompt(git_repo, "session", "Finished.")
-    draft = prompts.stop_prompt(git_repo, "session", "Finished.", prefinal=True)
-    assert draft.startswith(prompts.STOP_BRIEF)
-    assert draft.replace(prompts._DRAFT_REVIEW_CONTEXT, "") == common
-    assert prompts.stop_prompt(git_repo, "session", "Finished.", native=True) == common
+    fresh = prompts.stop_prompt(git_repo, "session", "Finished.", fresh=True)
+    assert fresh.startswith(prompts.STOP_BRIEF)
+    assert fresh.replace(prompts._FRESH_STOP_REASSESSMENT, "") == common
 
 
 def test_live_native_check_requires_explicit_opt_in():

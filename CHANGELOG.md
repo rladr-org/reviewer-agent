@@ -7,6 +7,13 @@ plugin spells the same version in [PEP 440](https://peps.python.org/pep-0440/) f
 
 ## [Unreleased]
 
+## [1.4.11]
+
+### Changed
+
+- Codex stopContinue reviews the final response through the native Stop hook after Codex emits it.
+  The agent sends its answer directly. A rejection can trigger a visible continuation.
+
 ## [1.4.10]
 
 ### Fixed

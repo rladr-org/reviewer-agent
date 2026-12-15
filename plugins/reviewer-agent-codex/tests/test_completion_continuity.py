@@ -8,8 +8,20 @@ from pathlib import Path
 import pytest
 
 from reviewer_codex import backend, liveness, prompts, state, supervisor
-from test_completion_drafts import SESSION, TURN, bind, call, event
 from test_hook_scripts import _run
+
+
+SESSION = "completion-session"
+TURN = "completion-turn"
+ANSWER = "17 times 19 is 323."
+
+
+def event(repo, name="Stop", **extra):
+    return dict(cwd=str(repo), session_id=SESSION, turn_id=TURN, hook_event_name=name, **extra)
+
+
+def stop(repo, answer=ANSWER):
+    return supervisor.supervise_hook(event(repo, last_assistant_message=answer))
 
 
 def end(repo, isolated_state):
@@ -41,48 +53,49 @@ def test_restart_keeps_assignment_and_plan_but_not_transient_authority(git_repo,
 def test_review_history_distinguishes_approval_from_observed_publication(git_repo, isolated_state, monkeypatch):
     state.set_feature(git_repo, 'stop')
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (0, 'Calculate the product.', ''))
-    assert call(bind(git_repo, isolated_state, 'Not calculated.'))['status'] == 'incomplete'
+    assert stop(git_repo, 'Not calculated.')['decision'] == 'block'
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (0, 'STOP_OK', ''))
-    args = bind(git_repo, isolated_state)
-    assert call(args)['status'] == 'stop_ok'
+    assert stop(git_repo) == {}
     records = state.recent_completions(git_repo, SESSION)
-    assert [r['status'] for r in records] == ['incomplete', 'stop_ok']
+    assert [r['status'] for r in records] == ['incomplete', 'stop_ok', 'published']
     assert records[0]['draft'] == 'Not calculated.'
     assert records[0]['detail'] == 'Calculate the product.'
-    assert supervisor.supervise_hook(event(git_repo, last_assistant_message=args['proposed_response'])) == {}
-    assert state.recent_completions(git_repo, SESSION)[-1]['status'] == 'published'
     end(git_repo, isolated_state)
-    assert state.recent_completions(git_repo, SESSION)[-1]['draft'] == args['proposed_response']
+    assert state.recent_completions(git_repo, SESSION)[-1]['draft'] == ANSWER
 
 
-def test_changed_final_is_not_recorded_as_publication_of_approved_draft(git_repo, isolated_state, monkeypatch):
+def test_prior_approval_cannot_skip_later_stop_review(git_repo, isolated_state, monkeypatch):
     state.set_feature(git_repo, 'stop')
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (0, 'STOP_OK', ''))
-    assert call(bind(git_repo, isolated_state, 'Original.'))['status'] == 'stop_ok'
+    assert stop(git_repo, 'Original.') == {}
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (0, 'Finish the task.', ''))
-    assert supervisor.supervise_hook(event(git_repo, last_assistant_message='Changed.'))['decision'] == 'block'
-    assert 'published' not in [r['status'] for r in state.recent_completions(git_repo, SESSION)]
+    assert stop(git_repo, 'Changed.')['decision'] == 'block'
+    records = state.recent_completions(git_repo, SESSION)
+    assert [r['draft'] for r in records if r['status'] == 'published'] == ['Original.']
 
 
 def test_fresh_reassessment_receives_prior_draft_and_ruling(git_repo, isolated_state, monkeypatch):
     state.set_feature(git_repo, 'stop')
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (0, 'Compute the missing product.', ''))
     for _ in range(2):
-        assert call(bind(git_repo, isolated_state, 'Still calculating.'))['status'] == 'incomplete'
+        assert stop(git_repo, 'Still calculating.')['decision'] == 'block'
     seen = []
     monkeypatch.setattr(backend, 'review_once', lambda *a, **k: (seen.append(a[2]) or 0, 'STOP_OK', ''))
-    assert call(bind(git_repo, isolated_state))['status'] == 'stop_ok'
+    assert stop(git_repo) == {}
     assert 'Still calculating.' in seen[0] and 'Compute the missing product.' in seen[0]
     assert 'incomplete' in seen[0]
 
 
 def test_session_end_invalidates_review_already_in_flight(git_repo, isolated_state, monkeypatch):
     state.set_feature(git_repo, 'stop')
+    request = _run('hook_prompt.py', event(git_repo, 'UserPromptSubmit', prompt='Calculate the product.'), isolated_state)
+    assert request.returncode == 0, request.stderr
     def review(*a, **k):
         end(git_repo, isolated_state)
         return 0, 'STOP_OK', ''
     monkeypatch.setattr(backend, 'review_turn', review)
-    assert call(bind(git_repo, isolated_state))['status'] == 'incomplete'
+    assert stop(git_repo) == {}
+    assert all(record['status'] != 'published' for record in state.recent_completions(git_repo, SESSION))
     assert not state.consume_stop_permit(git_repo, SESSION)
 
 
@@ -116,16 +129,16 @@ def test_history_write_failure_does_not_change_review_result(git_repo, isolated_
         raise OSError('read-only history')
     monkeypatch.setattr(state, 'record_completion', fail)
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (0, 'STOP_OK', ''))
-    args = bind(git_repo, isolated_state)
-    assert call(args)['status'] == 'stop_ok'
-    assert supervisor.supervise_hook(event(git_repo, last_assistant_message=args['proposed_response'])) == {}
+    assert stop(git_repo) == {}
 
 
 @pytest.mark.parametrize('ruling,code,status', [('', 1, 'failed_open'), ('STOP_OK', backend.CANCELLED_EXIT, 'cancelled')])
 def test_unsuccessful_review_never_records_approval(git_repo, isolated_state, monkeypatch, ruling, code, status):
     state.set_feature(git_repo, 'stop')
     monkeypatch.setattr(backend, 'review_turn', lambda *a, **k: (code, ruling, 'unavailable'))
-    assert call(bind(git_repo, isolated_state))['status'] == status
+    result = stop(git_repo)
+    assert 'decision' not in result
+    assert bool(result.get('systemMessage')) == (status == 'failed_open')
     assert [r['status'] for r in state.recent_completions(git_repo, SESSION)] == [status]
 
 

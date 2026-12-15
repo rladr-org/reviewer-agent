@@ -7,7 +7,7 @@ import pytest
 from tools import release_matrix
 
 
-def test_release_matrix_accepts_commit_draft_and_lifecycle_tools(tmp_path, monkeypatch):
+def test_release_matrix_accepts_commit_and_lifecycle_tools(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(release_matrix.CODEX_PLUGIN))
     from reviewer_codex import state
 
@@ -30,7 +30,7 @@ def test_release_matrix_accepts_commit_draft_and_lifecycle_tools(tmp_path, monke
         response = original(client, method, *args, **kwargs)
         if method == "tools/list":
             assert {tool["name"] for tool in response["result"]["tools"]} == {
-                "review_commit", "review_completion", "stop_hook", "interrupt_stop",
+                "review_commit", "stop_hook", "interrupt_stop",
             }
         return response
     monkeypatch.setattr(release_matrix.McpClient, "call", call)

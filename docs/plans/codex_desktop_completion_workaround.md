@@ -1,5 +1,9 @@
 # Keep completion retries inside the active Codex turn
 
+This document records the previous draft-review design. Codex now reviews the final response
+through the native Stop hook after sending it. The history and rendering limitations described
+below still apply to native continuations.
+
 ## Finding and scope
 
 The reported desktop symptom is resumed output briefly appearing and disappearing,

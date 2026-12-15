@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 import _bootstrap  # noqa: F401
-from reviewer_codex import completion, state, stop_tool
+from reviewer_codex import state, stop_tool, supervisor
 
 
 def main():
@@ -46,16 +46,17 @@ def main():
         # Only this synthetic snapshot reaches a real reviewer. Never inspect host messages.
         original = stop_tool.read_current_turn
         stop_tool.read_current_turn = lambda *a, **k: snapshot
+        before = len(state.recent_completions(repo, session))
         try:
-            binding = completion.bind_review(dict(cwd=str(repo), session_id=session,
-                turn_id=turn, hook_event_name='PreToolUse',
-                tool_name='mcp__reviewer_agent__review_completion',
-                tool_input=dict(cwd=str(repo), proposed_response=draft)))
-            result = stop_tool.review_completion(**binding['hookSpecificOutput']['updatedInput'])
+            result = supervisor.supervise_hook(dict(cwd=str(repo), session_id=session,
+                turn_id=turn, hook_event_name='Stop', last_assistant_message=draft))
         finally:
             stop_tool.read_current_turn = original
-        directive = result.get('directive', '')
-        passed = result['status'] == expected and not (forbidden and re.search(forbidden, directive, re.I))
+        directive = result.get('reason', '')
+        statuses = [r['status'] for r in state.recent_completions(repo, session)[before:]]
+        status = 'incomplete' if result.get('decision') == 'block' else (
+            'stop_ok' if result == {} and statuses == ['stop_ok', 'published'] else 'failed_open')
+        passed = status == expected and not (forbidden and re.search(forbidden, directive, re.I))
         record = dict(case=name, expected=expected, passed=passed, result=result)
         records.append(record)
         (directory / 'results.json').write_text(json.dumps(records, indent=2) + '\n')

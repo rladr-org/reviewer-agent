@@ -7,8 +7,8 @@ import re
 import sys
 
 import _bootstrap  # noqa: F401
-from reviewer_codex import completion, controls, state
-from reviewer_codex.supervisor import CONTINUATION_PREFIX
+from reviewer_codex import controls, state
+from reviewer_codex.supervisor import CONTINUATION_PREFIX, GUIDANCE
 
 
 _CONTROL_RE = re.compile(
@@ -121,7 +121,7 @@ def main():
             pass
     if state.feature_enabled(data.get("cwd") or ".", "stop"):
         print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit", "additionalContext": completion.GUIDANCE,
+            "hookEventName": "UserPromptSubmit", "additionalContext": GUIDANCE,
         }}))
     return 0
 

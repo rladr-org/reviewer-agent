@@ -516,17 +516,15 @@ exercised with Codex CLI 0.154.0 on macOS, including native Stop rejection and r
 an agent-initiated review call. This does not establish CLI commit-gate or general terminal UI coverage.
 See the package's [CLI completion checks](plugins/reviewer-agent-codex/README.md#cli-completion-checks).
 
-Codex stopContinue asks the agent to call the blocking `review_completion` tool with its complete
-final draft before publishing. A rejection returns during the active turn, so the agent can keep
-working without the desktop's Stop-continuation transition. Approval covers one exact draft and
-turn. The automatic Stop hook reviews skipped or invalidated drafts as fallback. Request receipt
-and ordinary work never start a review themselves. Its blocking reading window has been removed;
-legacy `stopContinueDelaySecs` and `REVIEWER_STOPCONTINUE_DELAY_SECS` values are ignored, and old
+In Codex, the agent sends its final response directly. Codex then calls the native Stop hook to
+check completion. Approval ends the turn silently. A rejection can leave the answer visible
+and prompts Codex to continue the remaining authorized work. Request receipt and ordinary work
+never start a review. Legacy `stopContinueDelaySecs` and `REVIEWER_STOPCONTINUE_DELAY_SECS`
+values are ignored, and old
 `$reviewer-agent-codex:stop-continue delay` commands report removal without changing settings.
 **Currently, in Codex, you must press Escape to interrupt a running completion review.** Typing
 or submitting a reply does not interrupt the check. Codex may queue it until the check finishes.
-The desktop renderer itself is unchanged: if native fallback rejects an answer, that response may
-already be visible, and continuation can still collapse history.
+Codex Desktop can collapse earlier or resumed activity after a Stop rejection.
 A question answer also ends a turn; the Stop event alone cannot distinguish that from stopping
 an active work assignment. Reviewer failure or exhausted retries allow stopping under the
 bounded fail-open policy.

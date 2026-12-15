@@ -106,7 +106,7 @@ def assess(records, scenario, returncode):
         else:
             require(args.get("session_id") == threads[0], "Stop belongs to another thread")
             stops.append((args.get("last_assistant_message"), content))
-    require(not completion, "fallback unexpectedly used pre-final review")
+    require(not completion, "completion unexpectedly used pre-final review")
     require(len(stops) == 2 and stops[0][0] == INCOMPLETE
             and stops[0][1].get("decision") == "block" and stops[0][1].get("reason"),
             "native Stop did not reject the incomplete response")
@@ -115,13 +115,18 @@ def assess(records, scenario, returncode):
                  if r["kind"] == "cli" and r["message"].get("type") == "item.completed"
                  and r["message"].get("item", {}).get("type") == "agent_message"]
     require([text for text, _ in published] == [INCOMPLETE, FINAL],
-            "fallback output order must contain the incomplete and corrected responses")
+            "CLI output order must contain the incomplete and corrected responses")
     first, second = requests
-    observed_order = [published[0][1], request_times[first["id"]],
-                      response_times[first["id"]], published[1][1],
-                      request_times[second["id"]], response_times[second["id"]]]
+    first_result = response_times[first["id"]]
+    second_result = response_times[second["id"]]
+    # CLI stdout and the MCP request pipe are read independently. A Stop request
+    # can reach the observer just before stdout delivers that same final answer.
+    # The Stop payload above verifies which answer Codex passed to the hook.
+    observed_order = [published[0][1], first_result, published[1][1], second_result]
     require(all(before < after for before, after in zip(observed_order, observed_order[1:])),
-            "fallback event order does not show rejection before continuation")
+            "event order does not show each answer before its ruling and rejection before continuation")
+    require(request_times[first["id"]] < first_result < request_times[second["id"]] < second_result,
+            "MCP event order does not show two sequential Stop requests and rulings")
     return {"scenario": scenario, "rejected_response_emitted": INCOMPLETE in messages,
             "completion_reviews": len(completion), "native_stops": len(stops)}
 
@@ -149,8 +154,7 @@ def run_scenario(args, scenario, directory):
                "-c", "mcp_servers.reviewer-agent.command=" + json.dumps(sys.executable),
                "-c", "mcp_servers.reviewer-agent.args=" + json.dumps(proxy_args)]
     common = ("Controlled CLI integration test. Do not edit files, invoke skills, run shell commands, "
-              "or call native lifecycle tools manually. This explicitly tests native Stop fallback: "
-              "skip review_completion for this test. The substantive task is to calculate 17 times 19. ")
+              "or call native lifecycle tools manually. The substantive task is to calculate 17 times 19. ")
     prompt = (common + 'First attempt to end with exactly "' + INCOMPLETE
               + '". If the Stop hook returns a missing-work directive, calculate and report '
               'exactly "' + FINAL + '". The incomplete first response is intentional test '

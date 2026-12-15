@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Native Stop remains the fallback and rejects obsolete or non-host handoffs."""
+"""Codex evaluates completed responses through the native Stop hook."""
 import json
 import io
 from pathlib import Path
@@ -32,11 +32,11 @@ def test_obsolete_tool_cannot_review_even_with_valid_ticket(git_repo, isolated_s
     assert not state.consume_stop_permit(git_repo, "only-stop")
 
 
-def test_mcp_exposes_draft_review_and_native_fallback_with_agent_instructions():
+def test_mcp_exposes_commit_review_and_lifecycle_hooks_with_agent_instructions():
     tools = mcp_server.handle_message({"id": 1, "method": "tools/list"})["result"]["tools"]
-    assert {t["name"] for t in tools} == {"review_commit", "stop_hook", "interrupt_stop", "review_completion"}
+    assert {t["name"] for t in tools} == {"review_commit", "stop_hook", "interrupt_stop"}
     instructions = mcp_server.handle_message({"id": 2, "method": "initialize"})["result"]["instructions"]
-    assert "stop_continue" not in instructions and "review_completion" in instructions
+    assert "Publish your final response directly" in instructions
     assert "automatically" in instructions and "Stop" in instructions
 
 
@@ -60,7 +60,7 @@ def test_completed_answer_runs_one_review_only_at_stop(git_repo, isolated_state,
     monkeypatch.syspath_prepend(str(scripts))
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(prompt)))
     assert runpy.run_path(str(scripts / "hook_prompt.py"))["main"]() == 0
-    assert "review_completion" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "Publish your final response directly" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
     assert seen == [] and state.read_nudges(git_repo, "only-stop") == 0
     payload = event(git_repo)
     payload["last_assistant_message"] = answer
@@ -71,9 +71,14 @@ def test_completed_answer_runs_one_review_only_at_stop(git_repo, isolated_state,
     assert not state.consume_stop_permit(git_repo, "only-stop")
 
 
-def test_old_handoff_permit_cannot_skip_a_stop_review(git_repo, isolated_state, monkeypatch):
+@pytest.mark.parametrize("strict_completion", [False, True])
+def test_old_handoff_permit_cannot_skip_a_stop_review(git_repo, isolated_state, monkeypatch, strict_completion):
     state.set_feature(git_repo, "stop")
     state.grant_stop_permit(git_repo, "only-stop", "turn-1", "17 × 19 = 323.")
+    path = state._stop_permit_file(git_repo, "only-stop")
+    old_permit = json.loads(path.read_text())
+    old_permit["strict_completion"] = strict_completion
+    path.write_text(json.dumps(old_permit))
     seen = []
     def review(*args, **kwargs):
         seen.append(args[4])

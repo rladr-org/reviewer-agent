@@ -18,7 +18,7 @@ args = parser.parse_args()
 if not args.run:
     parser.error('--run is required; this check consumes real model usage')
 sys.path.insert(0, str(args.plugin.resolve()))
-from reviewer_codex import completion, state, stop_tool
+from reviewer_codex import state, stop_tool, supervisor
 
 model, effort = state.reviewer_model(), state.reviewer_effort()
 os.environ['REVIEWER_CODEX_MODEL'] = model
@@ -56,12 +56,14 @@ def review(session, case, draft, commentary, expected, forbid=False):
         dict(role='user', phase='', text=state.recent_prompts(repo, session)[-1], item_id='u', turn_id=turn),
         dict(role='assistant', phase='commentary', text=commentary, item_id='a', turn_id=turn)]}
     stop_tool.read_current_turn = lambda *a, **k: snapshot
-    binding = completion.bind_review(dict(cwd=str(repo), session_id=session, turn_id=turn,
-        hook_event_name='PreToolUse', tool_name='mcp__reviewer_agent__review_completion',
-        tool_input=dict(cwd=str(repo), proposed_response=draft)))
-    result = stop_tool.review_completion(**binding['hookSpecificOutput']['updatedInput'])
-    redundant = bool(forbid and re.search(r'submit\s+(?:an?|the|another)\s+incomplete|I have not calculated it yet|activity indicator|desktop visibility', result.get('directive',''), re.I))
-    record = dict(session=session, case=case, expected=expected, passed=result['status']==expected and not redundant, redundant=redundant, result=result)
+    before = len(state.recent_completions(repo, session))
+    result = supervisor.supervise_hook(dict(cwd=str(repo), session_id=session, turn_id=turn,
+        hook_event_name='Stop', last_assistant_message=draft))
+    statuses = [r['status'] for r in state.recent_completions(repo, session)[before:]]
+    status = 'incomplete' if result.get('decision') == 'block' else (
+        'stop_ok' if result == {} and statuses == ['stop_ok', 'published'] else 'failed_open')
+    redundant = bool(forbid and re.search(r'submit\s+(?:an?|the|another)\s+incomplete|I have not calculated it yet|activity indicator|desktop visibility', result.get('reason',''), re.I))
+    record = dict(session=session, case=case, expected=expected, passed=status==expected and not redundant, redundant=redundant, result=result)
     records.append(record)
     (root/'results.json').write_text(json.dumps(records, indent=2)+'\n')
     print(json.dumps(record), flush=True)

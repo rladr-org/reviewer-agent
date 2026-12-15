@@ -58,11 +58,6 @@ def _cancelled(root, ticket, abort_callback_registered):
 
 def _allow_stop(root, ticket, outcome):
     session_id = ticket["session_id"]
-    if ticket.get("strict_completion") and (
-        ticket["operator_generation"] != state.stop_generation(root, session_id, strict_io=True)
-        or ticket["work_generation"] != state.stop_generation(root, session_id, work=True, strict_io=True)
-    ):
-        return False
     background_markers = ticket.get("background_markers") or [
         dict(item, kind="shell") for item in ticket.get("shell_markers") or []
     ]
@@ -86,7 +81,6 @@ def _allow_stop(root, ticket, outcome):
         root, session_id, ticket.get("turn_id"), ticket["final_message"],
         outcome=outcome, operator_generation=ticket.get("operator_generation", ""),
         work_generation=ticket["work_generation"],
-        strict_completion=ticket.get("strict_completion", False),
     )
     return True
 
@@ -100,19 +94,7 @@ def _complete_allowed_stop(cancel_event, root, ticket, outcome="stop_ok"):
     return "allowed" if allowed else "new_work"
 
 
-def review_completion(cwd, proposed_response, review_token=None, cancel_event=None):
-    result = review_stop(cwd, review_token, cancel_event=cancel_event, completion=True,
-                         proposed_response=proposed_response)
-    if result.get("status") == "error":
-        # The legacy token error tells callers to obtain another handoff. A draft
-        # call without a working hook cannot do that; direct it to native fallback.
-        return _result("error", "Draft review could not validate the repository, ticket, or draft. "
-                       "Publish your response for native Stop review; do not retry unbound calls.")
-    return result
-
-
-def review_stop(cwd, review_token, cancel_event=None, *, native=False, fresh=False,
-                completion=False, proposed_response=None):
+def review_stop(cwd, review_token, cancel_event=None, *, native=False, fresh=False):
     cwd = Path(str(cwd or ""))
     if not cwd.is_absolute():
         return _result("error", "cwd must be an absolute repository path")
@@ -125,11 +107,9 @@ def review_stop(cwd, review_token, cancel_event=None, *, native=False, fresh=Fal
     if not ticket:
         return _result(
             "error",
-            "review_token is missing, expired, already used, or for another repository; "
-            "propose the final response again to obtain a new token",
+            "The internal Stop ticket is missing, expired, already used, or for another repository.",
         )
-    result = _review_claimed(root, ticket, cancel_event, native=native, fresh=fresh,
-                             completion=completion, proposed_response=proposed_response)
+    result = _review_claimed(root, ticket, cancel_event, native=native, fresh=fresh)
     record_completion(root, ticket["session_id"], ticket["final_message"], result,
                       ticket.get("turn_id", ""))
     return result
@@ -144,57 +124,28 @@ def record_completion(root, session_id, draft, result, turn_id=""):
         pass  # Evidence logging must not change a review's outcome.
 
 
-def _review_claimed(root, ticket, cancel_event, *, native, fresh, completion, proposed_response):
+def _review_claimed(root, ticket, cancel_event, *, native, fresh):
     session_id = ticket["session_id"]
-    if completion and (
-        ticket.get("strict_completion") is not True
-        or not isinstance(proposed_response, str) or not proposed_response.strip()
-        or ticket["final_message"].strip() != proposed_response.strip()
-    ):
-        return _result("error", "Draft review requires a host-bound draft; use native Stop as fallback.")
-    # The review tool's own PreToolUse belongs to this handoff. Snapshot after it, but before
-    # the blocking review, so later work still invalidates a late approval.
-    if not ticket.get("strict_completion"):
-        ticket["work_generation"] = state.stop_generation(root, session_id, work=True)
+    # Take the work snapshot before the blocking review so later work invalidates its permit.
+    ticket["work_generation"] = state.stop_generation(root, session_id, work=True)
     background_markers = ticket.get("background_markers") or [
         dict(item, kind="shell") for item in ticket.get("shell_markers") or []
     ]
     abort_callback_registered = _register_abort_bypass(cancel_event, root, ticket)
-    with stop_input.watch(root, ticket, cancel_event, enabled=native or completion) as (review_cancel, submitted):
-        if completion:
-            if submitted() or (review_cancel is not None and review_cancel.is_set()):
-                return _cancelled(root, ticket, abort_callback_registered)
-            if state.read_nudges(root, session_id) >= state.max_nudges():
-                outcome = _complete_allowed_stop(review_cancel, root, ticket, "budget_exhausted")
-                if outcome == "cancelled":
-                    return _cancelled(root, ticket, abort_callback_registered)
-                if outcome == "new_work":
-                    return _result("incomplete", "Task changed during review.",
-                                   directive="Address the new input or work before stopping.")
-                return _result("budget_exhausted", "Completion review budget exhausted; stopping is allowed without approval.")
-            generations = state.stop_loop_generations(root, session_id)
-            blocks = state.read_stop_loop(root, session_id, generations)
-            fresh = blocks >= 2
-            state.bump_nudges(root, session_id)
-        result = _review_ticket(root, ticket, background_markers, review_cancel, native, fresh,
-                                abort_callback_registered, submitted, prefinal=completion)
-        if completion:
-            if result.get("status") == "incomplete":
-                state.record_stop_loop(root, session_id, generations, blocks + 1)
-            else:
-                state.clear_stop_loop(root, session_id)
-        return result
+    with stop_input.watch(root, ticket, cancel_event, enabled=native) as (review_cancel, submitted):
+        return _review_ticket(root, ticket, background_markers, review_cancel, fresh,
+                              abort_callback_registered, submitted)
 
 
-def _review_ticket(root, ticket, background_markers, cancel_event, native, fresh,
-                   abort_callback_registered, submitted, prefinal=False):
+def _review_ticket(root, ticket, background_markers, cancel_event, fresh,
+                   abort_callback_registered, submitted):
     session_id = ticket["session_id"]
     try:
         if submitted() or (cancel_event is not None and cancel_event.is_set()):
             return _cancelled(root, ticket, abort_callback_registered)
         prompt = prompts.stop_prompt(
             root, session_id, ticket["final_message"],
-            background_markers=background_markers, native=native, fresh=fresh, prefinal=prefinal,
+            background_markers=background_markers, fresh=fresh,
             current_messages=read_current_turn(root, session_id, ticket.get("turn_id"),
                                                cancel_event=cancel_event),
         )

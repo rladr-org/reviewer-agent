@@ -11,8 +11,8 @@ import time
 
 import pytest
 
-from reviewer_codex import backend, state, stop_tool, supervisor
-from test_completion_drafts import SESSION, TURN, bind, call, event
+from reviewer_codex import backend, state, stop_tool
+from test_completion_continuity import SESSION, TURN, stop
 
 PROMISE = 'I will repeat the test, then submit the corrected answer.'
 
@@ -129,7 +129,7 @@ def test_message_bounds_are_reported(git_repo, server, monkeypatch):
     assert all(len(m['text']) <= 2000 for m in result['messages'])
 
 
-@pytest.mark.parametrize('route', ['draft','native','fresh'])
+@pytest.mark.parametrize('route', ['native','fresh'])
 def test_host_commentary_reaches_actual_reviewer_prompt(git_repo, isolated_state, monkeypatch, route):
     state.set_feature(git_repo,'stop')
     seen, scopes = [], []
@@ -141,11 +141,8 @@ def test_host_commentary_reaches_actual_reviewer_prompt(git_repo, isolated_state
     monkeypatch.setattr(stop_tool,'read_current_turn',read,raising=False)
     monkeypatch.setattr(backend,'review_turn',lambda *a,**k:(seen.append(a[4]) or 0,'Finish the promised test.',''))
     monkeypatch.setattr(backend,'review_once',lambda *a,**k:(seen.append(a[2]) or 0,'Finish the promised test.',''))
-    if route == 'native':
-        assert supervisor.supervise_hook(event(git_repo,last_assistant_message='Not calculated.'))['decision']=='block'
-    else:
-        for _ in range(3 if route=='fresh' else 1):
-            assert call(bind(git_repo,isolated_state,'Not calculated.'))['status']=='incomplete'
+    for _ in range(3 if route=='fresh' else 1):
+        assert stop(git_repo, 'Not calculated.')['decision']=='block'
     assert scopes and all(s==(str(git_repo),SESSION,TURN) for s in scopes)
     assert PROMISE in seen[-1] and 'Please repeat the test.' in seen[-1]
     assert 'commentary' in seen[-1] and TURN in seen[-1]
@@ -156,7 +153,7 @@ def test_unavailable_capture_is_visible_to_reviewer_and_does_not_approve(git_rep
     state.set_feature(git_repo,'stop')
     seen=[]
     monkeypatch.setattr(backend,'review_turn',lambda *a,**k:(seen.append(a[4]) or 0,'Finish the test.',''))
-    assert call(bind(git_repo,isolated_state))['status']=='incomplete'
+    assert stop(git_repo)['decision']=='block'
     assert 'CURRENT TURN MESSAGES UNAVAILABLE' in seen[0]
     assert not state.consume_stop_permit(git_repo,SESSION)
 

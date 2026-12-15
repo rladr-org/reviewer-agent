@@ -13,11 +13,9 @@ A Codex-native autonomous reviewer with two independent, per-repository capabili
    closed. Escape cancels the call and its nested reviewer process.
 2. **stopContinue:** automatically reviews attempted stops and directs Codex to continue when
    authorized work remains. Its dedicated supervisor checks operator prompts, the current Codex
-   plan/task list, and the proposed final message. It does not receive `reviewerAgent.md` or perform
-   a general repository audit. The agent checks its complete draft with `review_completion`
-   before publishing; native Stop handles skipped or invalidated checks. A fallback rejection
-   can occur after the response is visible, so a displayed response may not have been
-   approved.
+   plan/task list, and the final response. It does not receive `reviewerAgent.md` or perform
+   a general repository audit. The agent sends its answer directly. The native Stop hook then
+   reviews the answer and can continue the turn if work remains.
 
 Both features are off by default.
 
@@ -200,9 +198,7 @@ dot-prefixed sibling parking directory. It also uses Codex app-server's atomic c
 to merge `mcp__reviewer_agent` into
 `features.code_mode.direct_only_tool_namespaces`, preserving other configured namespaces. This
 makes the agent's `review_commit` call a blocking direct call instead of a yieldable code-mode
-operation. Draft completion review uses the same direct blocking namespace; native Stop is its
-fallback. Use this
-installer for updates rather than invoking `codex plugin add` directly.
+operation. Use this installer for updates rather than invoking `codex plugin add` directly.
 
 Before writing configuration, the installer selects a working Python 3.9+ interpreter and checks
 that the MCP server initializes with it. It prefers the interpreter running the installer, then
@@ -711,7 +707,7 @@ The stop supervisor has its own thread and uses the same canonical prompt as Cla
 - the latest `update_plan` plan/task list, when the agent used that Codex tool;
 - bounded prior completion drafts, verdicts and observed publication outcomes;
 - user-visible user and assistant messages from the host-bound current turn, including commentary;
-- the proposed final assistant message; and
+- the final assistant message delivered with the Stop event; and
 - plan or task documents explicitly named by that context, which the read-only supervisor may
   inspect when needed.
 
@@ -808,17 +804,10 @@ The commit tool advertises the display title
 verdict, findings, and Git output. Codex controls how the tool title and result are displayed.
 
 Commit attempts return immediately with a one-use token tied to the owning Codex session. Codex
-then calls the named MCP tool once. With stopContinue enabled, the agent calls `review_completion`
-with its complete final draft before publishing it. PreToolUse supplies a one-use ticket bound to
-the host repository, session, turn and draft. Rejection is ordinary tool output: the agent finishes
-the authorized remaining work and checks its revised draft in the same active turn. Approval
-covers publication of exactly that draft without further tools, and its final Stop is silent.
-
-This avoids the native Stop-continuation transition associated with disappearing resumed output.
-The desktop renderer itself is unchanged. If the agent skips the tool, changes its
-draft, performs more work, or receives new input, native Stop runs the review as fallback, showing
-`Checking completion`. A fallback rejection can still expose the desktop behavior. Errors remain
-fail-open with a warning. The plugin cannot force history to stay expanded.
+then calls the named MCP tool once. With stopContinue enabled, the agent sends its final response
+directly. Codex then runs the native Stop hook, which shows `Checking completion` while the reviewer
+works. Approval ends the turn silently. A rejection adds a continuation directive for the
+remaining authorized work. Errors remain fail-open with a warning.
 
 The native Stop hook starts its completion review immediately. The blocking reading window
 has been removed: Codex does not provide a documented signal confirming that the answer has
@@ -842,8 +831,8 @@ The plugin receives new input through the
 Codex delivers it. Use Escape rather than submitting a reply when you want to cancel the check.
 
 Native MCP hooks require an already-connected server and a host supporting `mcp_tool` handlers.
-The developer model remains suspended during draft or native Stop review. The Interrupt handler
-cancels matching active reviews on both paths.
+The developer model remains suspended while the native Stop reviewer runs. The Interrupt handler
+cancels the matching active review.
 The installer marks the reviewer MCP
 namespace direct-only in Codex code mode, so the call cannot yield into a JavaScript cell that
 reactivates the developer model for polling or narration. The stdio server continues reading MCP
@@ -977,17 +966,13 @@ unmodified license text and is the notice location for the source files in this 
 
 ## Completion review in the desktop app and CLI
 
-Codex requests a blocking `review_completion` call before the agent publishes its complete final
-draft. UserPromptSubmit supplies those instructions and retains the request; ordinary tool hooks
-track work without initiating review. Native Stop checks one-use draft approval or performs the
-review as fallback, including for completed question answers. Both routes use the same shared
-policy as Claude Code, with factual context identifying a draft pending publication.
+The agent sends its final response and Codex invokes the native Stop hook. Ordinary tool hooks
+track work without initiating review. A completed question answer also emits Stop and receives
+the same kind of review.
 
-Draft rejection keeps work in the active turn; approval adds no continuation prompt. Native fallback
-rejection can display the rejected answer and collapse earlier messages. The plugin cannot control
-that desktop behavior.
-A completed question answer also emits Stop: this lifecycle event does not distinguish that from
-abandoning an active assignment.
+Approval adds no continuation prompt. A rejection can leave the original answer visible and
+collapse earlier or resumed activity in Codex Desktop. The plugin does not control when the
+app paints or expands those messages.
 
 Codex and Claude Code read one [shared supervisor prompt](prompts/stop_supervisor.txt).
 Application-specific context supplies the request, work evidence, and final response.
@@ -1009,15 +994,13 @@ events, together with the host/version tested:
 
 | Case | Required evidence |
 | --- | --- |
-| Completed draft | Draft review approves it, the exact answer is published, and Stop ends silently without another review. |
-| Unfinished draft | The tool requests remaining work; the agent retries in the same turn and publishes only an approved draft. |
-| Skipped or changed draft check | Native Stop launches a review and either approves or requests continuation. |
+| Completed response | The final response is emitted before the native Stop review and approval ends the turn silently. |
+| Unfinished response | The response is emitted, the native Stop review returns a continuation directive, and the corrected response is emitted before the next Stop review. |
 | Interrupt ordinary work before Stop | The turn is interrupted without launching a completion review. |
 | Interrupt an active completion review | The running review is cancelled, without a late continuation from that cancelled review. |
 
-The [CLI completion check](#cli-completion-checks) below exercises native fallback. The separate
-`scripts/check_completion_drafts.py --run` exercises real draft rejection, correction and silent
-Stop. These checks do not establish desktop rendering. Record any
+The [CLI completion check](#cli-completion-checks) below exercises native rejection, correction and
+silent approval. These checks do not establish desktop rendering. Record any
 unperformed case as pending. Unit tests alone do not establish that the installed host ran a hook.
 
 An absent continuation prompt does not prove approval: missing hooks, a disconnected server,
@@ -1036,9 +1019,9 @@ python3 plugins/reviewer-agent-codex/scripts/check_cli_stop.py --run \
   --plugin-root /path/to/installed/reviewer-agent-codex
 ```
 
-The check runs one read-only CLI session. It requires observed events in this order: incomplete
-response, automatic Stop request, rejection, corrected response, another Stop request, approval.
-Missing hooks, manual lifecycle calls, reviews outside Stop, fail-open results, and exhausted
+The check runs one read-only CLI session. It verifies that the two emitted responses match their
+automatic Stop requests, that each answer precedes its ruling, and that the first rejection
+precedes the corrected response. Missing hooks, manual lifecycle calls, reviews outside Stop, fail-open results, and exhausted
 budgets cannot pass. Saved configuration, enablement receipts, and installed files are unchanged.
 The default timeout is 180 seconds (`--timeout` accepts 10–900).
 The printed artifact directory records documented CLI and MCP events, not internal rollout files.

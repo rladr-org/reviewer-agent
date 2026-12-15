@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Scope provenance must reach the actual reviewer on every completion route."""
+"""Scope provenance must reach the reviewer on ordinary and fresh Stop checks."""
 import json
 from pathlib import Path
 import subprocess
@@ -7,11 +7,11 @@ import sys
 
 import pytest
 
-from reviewer_codex import backend, prompts, state, supervisor
-from test_completion_drafts import SESSION, bind, call, event
+from reviewer_codex import backend, prompts, state
+from test_completion_continuity import SESSION, stop
 
 
-@pytest.mark.parametrize('route', ['draft', 'native', 'fresh'])
+@pytest.mark.parametrize('route', ['native', 'fresh'])
 def test_latest_request_is_separate_from_old_requests_and_verdicts(
         git_repo, isolated_state, monkeypatch, route):
     state.set_feature(git_repo, 'stop')
@@ -27,18 +27,15 @@ def test_latest_request_is_separate_from_old_requests_and_verdicts(
                         lambda *a, **k: (seen.append(a[4]) or 0, 'Finish the calculation.', ''))
     monkeypatch.setattr(backend, 'review_once',
                         lambda *a, **k: (seen.append(a[2]) or 0, 'Finish the calculation.', ''))
-    if route == 'native':
-        assert supervisor.supervise_hook(event(git_repo, last_assistant_message='Old run finished.'))['decision'] == 'block'
-    else:
-        for _ in range(3 if route == 'fresh' else 1):
-            assert call(bind(git_repo, isolated_state, 'Old run finished.'))['status'] == 'incomplete'
+    for _ in range(3 if route == 'fresh' else 1):
+        assert stop(git_repo, 'Old run finished.')['decision'] == 'block'
     prompt = seen[-1]
     start = prompt.index('OPERATOR SCOPE (host-recorded messages):\n')
     end = prompt.index('\n--- end operator scope ---', start)
     scope = json.loads(prompt[start:].split('\n', 1)[1].split('\n--- end operator scope ---', 1)[0])
     assert scope == {'earlier_messages': [old, context], 'latest_message': latest}
     assert stale not in json.dumps(scope)
-    assert prompt.index(stale) < start < end < prompt.index("AGENT'S PROPOSED FINAL MESSAGE:")
+    assert prompt.index(stale) < start < end < prompt.index("AGENT'S FINAL RESPONSE AT STOP:")
     assert 'REGRESSIONS IN ASSIGNED WORK' in prompt
     assert 'RECONCILE EACH NEXT STEP' in prompt
 

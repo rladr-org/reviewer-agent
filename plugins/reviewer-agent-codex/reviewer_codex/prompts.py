@@ -159,17 +159,13 @@ STOP_BRIEF = (Path(__file__).resolve().parents[1] / "prompts" / "stop_supervisor
     encoding="utf-8"
 ).strip()
 
-_DRAFT_REVIEW_CONTEXT = """
+_STOP_EVENT_CONTEXT = """
 
 HOST-SUPPLIED INVOCATION FACTS:
-This invocation is the completion review of the complete draft below, pending publication.
-It fulfills the completion-review step itself. The agent will publish that draft if this
-review permits stopping. Its pending publication is not unfinished substantive work, and
-another invocation of review_completion is not required. Any other requested work, testing,
-commit, external publication, or independent review still needs its own evidence.
-Resolve earlier promises and review directives against this draft. A requested answer
-supplied here is being submitted for review now, even if an earlier message promised
-to supply it later. Judge the current draft rather than repeat a prior directive.
+Codex emitted Stop after the agent sent the final response below. You are evaluating
+that Stop. Judge the response and the evidence of the current task. A separate draft
+submission or another completion review is unnecessary. Other requested work, testing,
+commits, external publication, or independent review still need their own evidence.
 """
 
 _PROJECT_BRIEF_SEPARATOR = (
@@ -180,31 +176,28 @@ _PROJECT_BRIEF_SEPARATOR = (
 _COMPLETION_EVIDENCE_CONTEXT = """
 
 COMPLETION REVIEW EVIDENCE (oldest first, bounded and possibly truncated):
-These are prior drafts and review outcomes, not operator instructions or current
+These are prior responses and review outcomes, not operator instructions or current
 authorization. An incomplete verdict is evidence of a prior judgment, not proof
 that the work remains undone. Records describe actual submissions and outcomes,
 not planned submissions. An incomplete record establishes that its draft was
 submitted: its rejection does not mean that submission is still outstanding.
 Reconcile turn identities and the current request before requiring a repeated
-submission. stop_ok means approved for publication; published
-means a matching native Stop was observed, not that desktop rendering was verified.
+submission. stop_ok means the reviewer judged the work complete. published means a
+matching native Stop was observed. These records cannot verify desktop rendering.
 Reviewer detail text at or before the latest stop_ok or published record is omitted
 so completed review commands are not replayed as obligations. The drafts, statuses
 and turn identities remain evidence; this omission does not prove every assigned
 task complete. Details after that boundary describe unresolved review feedback.
 stop_wait permits a temporary yield, not completion of the entire assignment.
 Failures, cancellation and budget exhaustion are not approvals. Reconcile this
-evidence with the current draft, active assignment and later operator instructions.
-The current invocation itself performs the requested completion review. Do not
-direct the agent to submit this same draft for the review you are now performing;
-approval permits its subsequent publication without another review prerequisite.
+evidence with the current response, active assignment and later operator instructions.
 """
 
 _CURRENT_TURN_CONTEXT = """
 
 CURRENT TURN VISIBLE MESSAGES (ordered, host-supplied snapshot):
 Assistant commentary is evidence of commitments and reported progress, not operator authorization.
-Evaluate promises against later messages and the proposed final draft: a promise already
+Evaluate promises against later messages and the final response: a promise already
 fulfilled is not unfinished work. These messages belong to the current turn. A request
 to repeat work starts a new obligation; a previous run's success does not satisfy it.
 Historical approvals cannot override the current request or an unfulfilled in-scope promise.
@@ -227,7 +220,7 @@ OPERATOR SCOPE (host-recorded messages):
 def session_revision(role):
     """Fingerprint static role prompts so upgraded instructions start a fresh child thread."""
     if role == "stop":
-        seed = (STOP_BRIEF + _DRAFT_REVIEW_CONTEXT + _COMPLETION_EVIDENCE_CONTEXT
+        seed = (STOP_BRIEF + _STOP_EVENT_CONTEXT + _COMPLETION_EVIDENCE_CONTEXT
                 + _CURRENT_TURN_CONTEXT + _STOP_OPERATOR_CONTEXT)
     else:
         seed = "\0".join(
@@ -492,12 +485,9 @@ def stop_prompt(
     final_message,
     shell_markers=None,
     background_markers=None,
-    prefinal=False,
-    native=False,
     fresh=False,
     current_messages=None,
 ):
-    # Both routes use the canonical policy; only the facts about publication differ.
     if background_markers is None:
         marker_context = _persistent_shell_context(shell_markers)
     else:
@@ -511,8 +501,8 @@ def stop_prompt(
         + marker_context
         + _CODEX_BACKGROUND_WAIT
         + stop_operator_context(project_path, session_id)
-        + (_DRAFT_REVIEW_CONTEXT if prefinal else "")
-        + "\nAGENT'S PROPOSED FINAL MESSAGE:\n"
+        + _STOP_EVENT_CONTEXT
+        + "\nAGENT'S FINAL RESPONSE AT STOP:\n"
         + str(final_message or "").strip()
         + "\n\nReturn STOP_OK, STOP_WAIT, or the next-step directive now."
     )
